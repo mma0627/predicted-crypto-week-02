@@ -52,6 +52,32 @@ export function realisedVol(closes) {
   return Math.sqrt(variance);
 }
 
+// Clean raw Coinbase candle rows ([time, low, high, open, close, volume],
+// time = bucket start in epoch seconds) into oldest-first closes. Rows
+// with a non-finite or non-positive close are dropped, duplicate buckets
+// keep the last row, and the still-forming current bucket is excluded so
+// the signal never trades on a partial candle. A feed whose newest
+// complete candle is over two buckets old is stale and rejected, which
+// makes the caller skip the symbol for this cycle instead of sizing off
+// old prices.
+export function cleanCloses(rows, nowMs = Date.now()) {
+  if (!Array.isArray(rows)) throw new Error('candle feed is not a list');
+  const nowSec = Math.floor(nowMs / 1000);
+  const byTime = new Map();
+  for (const row of rows) {
+    const time = Number(row?.[0]);
+    const close = Number(row?.[4]);
+    if (!Number.isFinite(time) || !(close > 0)) continue;
+    if (time + 900 > nowSec) continue; // bucket not complete yet
+    byTime.set(time, close);
+  }
+  const times = [...byTime.keys()].sort((a, b) => a - b);
+  if (!times.length) throw new Error('no complete candles in feed');
+  const newest = times[times.length - 1];
+  if (nowSec - (newest + 900) > 1800) throw new Error('candle feed is stale');
+  return times.map(t => byTime.get(t));
+}
+
 // Trend strength in [-1, 1]: fast/slow EMA gap scaled by the dead-band.
 // Inside the dead-band the signal is exactly zero (flat), so chop around
 // a flat trend never churns the book.
@@ -117,7 +143,7 @@ async function closes15m(symbol, count) {
     + `?granularity=900&start=${start.toISOString()}&end=${end.toISOString()}`;
   const rows = await getJson(url);
   if (!Array.isArray(rows) || !rows.length) throw new Error(`no candles for ${symbol}`);
-  return rows.slice().sort((a, b) => a[0] - b[0]).map(r => Number(r[4]));
+  return cleanCloses(rows);
 }
 
 async function submit(state, fields) {

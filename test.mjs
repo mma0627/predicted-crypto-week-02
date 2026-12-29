@@ -1,7 +1,7 @@
 // Offline unit tests for the pure strategy helpers in bot.mjs.
 // Run: node test.mjs   (no network, no API key needed)
 import assert from 'node:assert/strict';
-import { ema, realisedVol, trendSignal, desiredExposure } from './bot.mjs';
+import { ema, realisedVol, trendSignal, desiredExposure, cleanCloses } from './bot.mjs';
 
 // EMA of a constant series is the constant.
 assert.ok(Math.abs(ema([5, 5, 5, 5], 3) - 5) < 1e-12);
@@ -34,5 +34,20 @@ assert.ok(storm > 0 && storm < 8000);
 assert.equal(
   desiredExposure({ equity: 100000, signal: 1, volPerCandle: 0.01, cfg, cautious: true }),
   storm / 2);
+
+// Candle cleaning: partial bucket excluded, bad rows dropped, duplicates
+// keep the last row, output oldest first; stale feeds are rejected.
+const t0 = 1_800_000_000; // a 15-minute bucket boundary
+const rows = [
+  [t0 - 900, 0, 0, 0, 101, 1],          // complete
+  [t0 - 1800, 0, 0, 0, 100, 1],         // complete, out of order
+  [t0 - 900, 0, 0, 0, 102, 1],          // duplicate bucket: last wins
+  [t0, 0, 0, 0, 999, 1],                // still forming at t0 + 60
+  [t0 - 2700, 0, 0, 0, 0, 1],           // non-positive close: dropped
+  [t0 - 3600, 0, 0, 0, 'x', 1],         // non-finite close: dropped
+];
+assert.deepEqual(cleanCloses(rows, (t0 + 60) * 1000), [100, 102]);
+assert.throws(() => cleanCloses(rows, (t0 + 7200) * 1000), /stale/);
+assert.throws(() => cleanCloses([], t0 * 1000), /no complete/);
 
 console.log('all tests passed');
