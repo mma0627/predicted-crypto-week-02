@@ -1,0 +1,1 @@
+{"engines":{"node":">=22"},"name":"predicted-crypto-week-02","private":true,"scripts":{"bot":"node bot.mjs","test":"node test.mjs"},"type":"module"}
